@@ -1,0 +1,441 @@
+### ============================================================
+### Calendify — Availability Endpoint Examples
+### Compatible with: VS Code REST Client, JetBrains HTTP Client
+### ============================================================
+### Setup:
+###   1. Login first (see auth.http) and copy the accessToken
+###   2. Replace <paste_access_token_here> below with real token
+###   3. Run requests in order
+### ============================================================
+
+@baseUrl      = http://localhost:5000/api
+@contentType  = application/json
+@accessToken  = <paste_access_token_here>
+
+
+# ─────────────────────────────────────────────────────────────
+# 1. CREATE AVAILABILITY SLOT
+# POST /api/availability
+#
+# Success   → 201  { success, message, data: slot }
+# Past date → 422  VALIDATION_ERROR
+# Overlap   → 409  AVAILABILITY_OVERLAP
+# No token  → 401  TOKEN_MISSING
+# ─────────────────────────────────────────────────────────────
+
+### Create — valid slot (minimal fields)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "date":      "2026-03-10",
+  "startTime": "09:00",
+  "endTime":   "12:00"
+}
+
+### Expected 201 response:
+# {
+#   "success": true,
+#   "message": "Availability slot created",
+#   "data": {
+#     "id":                    1,
+#     "user_id":               1,
+#     "title":                 null,
+#     "date":                  "2026-03-10",
+#     "start_time":            "09:00:00",
+#     "end_time":              "12:00:00",
+#     "slot_duration_minutes": 30,
+#     "buffer_minutes":        0,
+#     "is_active":             1,
+#     "created_at":            "2026-02-21T12:00:00.000Z",
+#     "bookingLink": {
+#       "id":     1,
+#       "token":  "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#       "url":    "http://localhost:5173/book/f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#       "active": true
+#     }
+#   }
+# }
+
+
+### Create — full payload with all optional fields
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title":                "Morning Consultations",
+  "date":                 "2026-03-10",
+  "startTime":            "14:00",
+  "endTime":              "17:00",
+  "slotDurationMinutes":  60,
+  "bufferMinutes":        10
+}
+
+### Expected 201 response:
+# {
+#   "success": true,
+#   "message": "Availability slot created",
+#   "data": {
+#     "id":                    2,
+#     "title":                 "Morning Consultations",
+#     "date":                  "2026-03-10",
+#     "start_time":            "14:00:00",
+#     "end_time":              "17:00:00",
+#     "slot_duration_minutes": 60,
+#     "buffer_minutes":        10,
+#     ...
+#   }
+# }
+
+
+### Create — past date → 422 VALIDATION_ERROR
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "date":      "2020-01-01",
+  "startTime": "09:00",
+  "endTime":   "12:00"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": "date", "message": "Availability date cannot be in the past" }]
+# }
+
+
+### Create — end before start → 422 VALIDATION_ERROR
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "date":      "2026-03-15",
+  "startTime": "14:00",
+  "endTime":   "09:00"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": null, "message": "End time must be after start time" }]
+# }
+
+
+### Create — window too short (< 15 minutes) → 422
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "date":      "2026-03-15",
+  "startTime": "09:00",
+  "endTime":   "09:10"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": null, "message": "Availability window must be at least 15 minutes" }]
+# }
+
+
+### Create — wrong time format → 422
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "date":      "2026-03-15",
+  "startTime": "9:00 AM",
+  "endTime":   "12:00 PM"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors": [
+#     { "field": "startTime", "message": "Start time must be in HH:MM format (24-hour clock)" },
+#     { "field": "endTime",   "message": "End time must be in HH:MM format (24-hour clock)" }
+#   ]
+# }
+
+
+### Create — OVERLAP with existing slot 09:00–12:00 on 2026-03-10 → 409
+### (Run AFTER the first request above which created 09:00–12:00)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "date":      "2026-03-10",
+  "startTime": "11:00",
+  "endTime":   "13:00"
+}
+
+### Expected 409 response:
+# {
+#   "success": false,
+#   "code":    "CONFLICT",
+#   "message": "This window overlaps an existing slot (09:00:00–12:00:00). Choose a non-overlapping time range."
+# }
+
+
+### Create — adjacent slots (no overlap) → 201 OK
+### 09:00–12:00 already exists; 12:00–15:00 starts exactly when it ends → safe
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "date":      "2026-03-10",
+  "startTime": "12:00",
+  "endTime":   "15:00"
+}
+
+### Expected 201 (adjacent to existing slot, not overlapping)
+
+
+### Create — missing required fields → 422 with all errors at once
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title": "Incomplete"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors": [
+#     { "field": "date",      "message": "Date is required" },
+#     { "field": "startTime", "message": "Start time is required" },
+#     { "field": "endTime",   "message": "End time is required" }
+#   ]
+# }
+
+
+### Create — no Bearer token → 401 TOKEN_MISSING
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+
+{
+  "date":      "2026-03-20",
+  "startTime": "09:00",
+  "endTime":   "12:00"
+}
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "TOKEN_MISSING",
+#   "message": "Authentication required — provide a Bearer token"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 2. LIST MY AVAILABILITY SLOTS
+# GET /api/availability/my
+#
+# Returns ALL active slots for the authenticated host,
+# each enriched with bookingLink + bookings array.
+# ─────────────────────────────────────────────────────────────
+
+### List — authenticated host's slots
+GET {{baseUrl}}/availability/my
+Authorization: Bearer {{accessToken}}
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "count":   2,
+#   "data": [
+#     {
+#       "id":                    1,
+#       "user_id":               1,
+#       "title":                 null,
+#       "date":                  "2026-03-10",
+#       "start_time":            "09:00:00",
+#       "end_time":              "12:00:00",
+#       "slot_duration_minutes": 30,
+#       "buffer_minutes":        0,
+#       "is_active":             1,
+#       "created_at":            "2026-02-21T12:00:00.000Z",
+#       "bookingLink": {
+#         "id":     1,
+#         "token":  "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#         "url":    "http://localhost:5173/book/f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#         "active": true
+#       },
+#       "bookings": [
+#         {
+#           "id":          1,
+#           "guest_name":  "Carol White",
+#           "guest_email": "carol@example.com",
+#           "start_time":  "09:00:00",
+#           "end_time":    "09:30:00",
+#           "status":      "confirmed",
+#           "created_at":  "2026-02-21T12:05:00.000Z"
+#         }
+#       ]
+#     },
+#     {
+#       "id":                    2,
+#       "title":                 "Morning Consultations",
+#       "date":                  "2026-03-10",
+#       "start_time":            "14:00:00",
+#       "end_time":              "17:00:00",
+#       "slot_duration_minutes": 60,
+#       "buffer_minutes":        10,
+#       "bookingLink": { ... },
+#       "bookings":   []
+#     }
+#   ]
+# }
+
+
+### List — no token → 401
+GET {{baseUrl}}/availability/my
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "TOKEN_MISSING",
+#   "message": "Authentication required — provide a Bearer token"
+# }
+
+
+### List — expired token → 401 TOKEN_EXPIRED (use refreshToken to renew)
+GET {{baseUrl}}/availability/my
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.expired.signature
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "TOKEN_EXPIRED",
+#   "message": "Your session has expired — please refresh your token"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 3. DELETE AVAILABILITY SLOT
+# DELETE /api/availability/:id
+#
+# Soft-delete: sets is_active = 0 (preserves booking history).
+# Booking links for the slot are also deactivated.
+# ─────────────────────────────────────────────────────────────
+
+### Delete — valid owned slot
+DELETE {{baseUrl}}/availability/1
+Authorization: Bearer {{accessToken}}
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "message": "Availability slot deleted",
+#   "data":    { "id": 1 }
+# }
+
+
+### Delete — slot not owned by user or already inactive → 404
+DELETE {{baseUrl}}/availability/9999
+Authorization: Bearer {{accessToken}}
+
+### Expected 404 response:
+# {
+#   "success": false,
+#   "code":    "NOT_FOUND",
+#   "message": "Availability slot not found or access denied"
+# }
+
+
+### Delete — invalid id format → 400
+DELETE {{baseUrl}}/availability/abc
+Authorization: Bearer {{accessToken}}
+
+### Expected 400 response:
+# {
+#   "success": false,
+#   "code":    "BAD_REQUEST",
+#   "message": "Invalid availability id"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# OVERLAP DETECTION EXAMPLES — Complete Matrix
+#
+# Existing slot on 2026-03-10: 09:00–12:00
+# ─────────────────────────────────────────────────────────────
+
+###  CONFLICT: right partial overlap   (11:00–13:00 overlaps 09:00–12:00)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+{
+  "date": "2026-03-10", "startTime": "11:00", "endTime": "13:00"
+}
+# → 409 CONFLICT
+
+###  CONFLICT: left partial overlap    (07:00–10:00 overlaps 09:00–12:00)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+{
+  "date": "2026-03-10", "startTime": "07:00", "endTime": "10:00"
+}
+# → 409 CONFLICT
+
+###  CONFLICT: contained inside        (10:00–11:00 sits within 09:00–12:00)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+{
+  "date": "2026-03-10", "startTime": "10:00", "endTime": "11:00"
+}
+# → 409 CONFLICT
+
+###  CONFLICT: wraps around            (08:00–13:00 contains 09:00–12:00)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+{
+  "date": "2026-03-10", "startTime": "08:00", "endTime": "13:00"
+}
+# → 409 CONFLICT
+
+###  OK: adjacent after                (12:00–14:00 starts exactly when existing ends)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+{
+  "date": "2026-03-10", "startTime": "12:00", "endTime": "14:00"
+}
+# → 201 Created
+
+###  OK: adjacent before               (07:00–09:00 ends exactly when existing starts)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+{
+  "date": "2026-03-10", "startTime": "07:00", "endTime": "09:00"
+}
+# → 201 Created
+
+###  OK: different date                (same times, different date — no conflict)
+POST {{baseUrl}}/availability
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+{
+  "date": "2026-03-11", "startTime": "09:00", "endTime": "12:00"
+}
+# → 201 Created

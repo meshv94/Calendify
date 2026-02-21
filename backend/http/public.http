@@ -1,0 +1,563 @@
+### ============================================================
+### Calendify — Public Availability APIs
+### Compatible with: VS Code REST Client, JetBrains HTTP Client
+### ============================================================
+### These endpoints are UNAUTHENTICATED — no Bearer token needed.
+### The UUID slug in the URL IS the access credential.
+###
+### Setup:
+###   1. Create an availability slot (availability.http)
+###   2. Copy the bookingLink.token from the 201 response
+###   3. Paste it below as @slug
+### ============================================================
+
+@baseUrl = http://localhost:5000/api
+@slug    = f47ac10b-58cc-4372-a567-0e02b2c3d479
+
+### ─────────────────────────────────────────────────────────────────────
+### Slot generation algorithm recap
+###
+###   window:   09:00 – 12:00  (180 min)
+###   duration: 30 min
+###   buffer:   0 min
+###
+###   Step = duration + buffer = 30 min
+###   Slots: 09:00–09:30, 09:30–10:00, 10:00–10:30, 10:30–11:00,
+###          11:00–11:30, 11:30–12:00   → 6 slots
+###
+###   With buffer = 10:
+###   Step = 40 min
+###   Slots: 09:00–09:30, 09:40–10:10, 10:20–10:50, 11:00–11:30
+###          (11:40–12:10 would exceed window → excluded)  → 4 slots
+###
+###   After filtering: booked + past slots removed from result.
+### ─────────────────────────────────────────────────────────────────────
+
+
+# ─────────────────────────────────────────────────────────────
+# 1. GET AVAILABILITY INFO
+# GET /api/public/:slug
+#
+# Resolve a booking link to the availability details a guest
+# needs to render the booking page: host name, date, time
+# window, slot parameters.
+#
+# Success     → 200 { success, data }
+# Invalid slug → 404 NOT_FOUND
+# Expired link → 404 NOT_FOUND
+# ─────────────────────────────────────────────────────────────
+
+### Resolve — valid, active booking link
+GET {{baseUrl}}/public/{{slug}}
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "data": {
+#     "host": {
+#       "name": "Alice Smith"
+#     },
+#     "slot": {
+#       "id":                  1,
+#       "title":               "Morning Consultations",
+#       "date":                "2026-03-10",
+#       "startTime":           "09:00:00",
+#       "endTime":             "12:00:00",
+#       "slotDurationMinutes": 30,
+#       "bufferMinutes":       0
+#     },
+#     "bookingLink": {
+#       "token":       "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#       "title":       null,
+#       "description": null,
+#       "expiresAt":   null
+#     }
+#   }
+# }
+
+
+### Resolve — booking link with title and expiry
+GET {{baseUrl}}/public/b5c72d1a-9ef3-4a22-b8d1-0f1e2c3d4e5f
+
+### Expected 200 response (example with link metadata):
+# {
+#   "success": true,
+#   "data": {
+#     "host": { "name": "Alice Smith" },
+#     "slot": {
+#       "id":                  1,
+#       "title":               "Morning Consultations",
+#       "date":                "2026-03-10",
+#       "startTime":           "09:00:00",
+#       "endTime":             "12:00:00",
+#       "slotDurationMinutes": 60,
+#       "bufferMinutes":       10
+#     },
+#     "bookingLink": {
+#       "token":       "b5c72d1a-9ef3-4a22-b8d1-0f1e2c3d4e5f",
+#       "title":       "VIP Clients Only",
+#       "description": "Exclusive booking window for tier-1 accounts",
+#       "expiresAt":   "2026-06-30T23:59:59.000Z"
+#     }
+#   }
+# }
+
+
+### Resolve — unknown slug → 404 NOT_FOUND
+GET {{baseUrl}}/public/00000000-0000-0000-0000-000000000000
+
+### Expected 404 response:
+# {
+#   "success": false,
+#   "code":    "NOT_FOUND",
+#   "message": "Booking link not found or has expired"
+# }
+
+
+### Resolve — revoked link → 404 NOT_FOUND
+### (Run DELETE /api/booking-links/:id first, then try the revoked token)
+GET {{baseUrl}}/public/a3bb189e-8bf9-3888-9912-ace4e6543002
+
+### Expected 404 response:
+# {
+#   "success": false,
+#   "code":    "NOT_FOUND",
+#   "message": "Booking link not found or has expired"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 2. GET AVAILABLE TIME SLOTS
+# GET /api/public/:slug/slots?date=YYYY-MM-DD
+#
+# Returns available (non-booked, non-past) time slots.
+# Slot generation:
+#   1. Walk window in (slotDuration + buffer) steps
+#   2. Remove slots that conflict with confirmed bookings
+#   3. Remove slots whose start ≤ now (today only)
+#
+# Success       → 200 { success, date, slotDurationMinutes, count, slots }
+# No date param → 400 BAD_REQUEST
+# Past date     → 422 VALIDATION_ERROR
+# Bad format    → 422 VALIDATION_ERROR
+# Invalid slug  → 404 NOT_FOUND
+# ─────────────────────────────────────────────────────────────
+
+### Get slots — valid date, no bookings yet (all slots available)
+### Assumes availability on 2026-03-10 with 09:00–12:00, duration=30, buffer=0
+GET {{baseUrl}}/public/{{slug}}/slots?date=2026-03-10
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "date":                "2026-03-10",
+#   "slotDurationMinutes": 30,
+#   "count":               6,
+#   "slots": [
+#     { "startTime": "09:00", "endTime": "09:30" },
+#     { "startTime": "09:30", "endTime": "10:00" },
+#     { "startTime": "10:00", "endTime": "10:30" },
+#     { "startTime": "10:30", "endTime": "11:00" },
+#     { "startTime": "11:00", "endTime": "11:30" },
+#     { "startTime": "11:30", "endTime": "12:00" }
+#   ]
+# }
+
+
+### Get slots — with buffer=10, duration=30, window 09:00–12:00
+### (Use the booking link token for a slot with bufferMinutes=10)
+GET {{baseUrl}}/public/b5c72d1a-9ef3-4a22-b8d1-0f1e2c3d4e5f/slots?date=2026-03-10
+
+### Expected 200 response (step = 30 + 10 = 40 min):
+# {
+#   "success": true,
+#   "date":                "2026-03-10",
+#   "slotDurationMinutes": 30,
+#   "count":               4,
+#   "slots": [
+#     { "startTime": "09:00", "endTime": "09:30" },
+#     { "startTime": "09:40", "endTime": "10:10" },
+#     { "startTime": "10:20", "endTime": "10:50" },
+#     { "startTime": "11:00", "endTime": "11:30" }
+#   ]
+# }
+
+
+### Get slots — after one booking exists (09:00–09:30 confirmed)
+### Expected: 09:00–09:30 slot removed, 5 remaining
+GET {{baseUrl}}/public/{{slug}}/slots?date=2026-03-10
+
+### Expected 200 response (09:00 slot removed):
+# {
+#   "success": true,
+#   "date":                "2026-03-10",
+#   "slotDurationMinutes": 30,
+#   "count":               5,
+#   "slots": [
+#     { "startTime": "09:30", "endTime": "10:00" },
+#     { "startTime": "10:00", "endTime": "10:30" },
+#     { "startTime": "10:30", "endTime": "11:00" },
+#     { "startTime": "11:00", "endTime": "11:30" },
+#     { "startTime": "11:30", "endTime": "12:00" }
+#   ]
+# }
+
+
+### Get slots — all booked → empty array
+GET {{baseUrl}}/public/{{slug}}/slots?date=2026-03-10
+
+### Expected 200 response (fully booked):
+# {
+#   "success": true,
+#   "date":                "2026-03-10",
+#   "slotDurationMinutes": 30,
+#   "count":               0,
+#   "slots":               []
+# }
+
+
+### Get slots — date doesn't match availability's date → empty array (graceful)
+GET {{baseUrl}}/public/{{slug}}/slots?date=2026-03-15
+
+### Expected 200 response (no availability on this date):
+# {
+#   "success": true,
+#   "date":                "2026-03-15",
+#   "slotDurationMinutes": 30,
+#   "count":               0,
+#   "slots":               []
+# }
+
+
+### Get slots — date missing → 400 BAD_REQUEST
+GET {{baseUrl}}/public/{{slug}}/slots
+
+### Expected 400 response:
+# {
+#   "success": false,
+#   "code":    "BAD_REQUEST",
+#   "message": "date query parameter is required (YYYY-MM-DD)"
+# }
+
+
+### Get slots — past date → 422 VALIDATION_ERROR
+GET {{baseUrl}}/public/{{slug}}/slots?date=2020-01-01
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "message": "Date is in the past — no slots available"
+# }
+
+
+### Get slots — bad date format → 422 VALIDATION_ERROR
+GET {{baseUrl}}/public/{{slug}}/slots?date=10-03-2026
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "message": "Invalid date format — use YYYY-MM-DD"
+# }
+
+
+### Get slots — unknown slug → 404 NOT_FOUND
+GET {{baseUrl}}/public/00000000-0000-0000-0000-000000000000/slots?date=2026-03-10
+
+### Expected 404 response:
+# {
+#   "success": false,
+#   "code":    "NOT_FOUND",
+#   "message": "Booking link not found or has expired"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 3. CREATE A BOOKING
+# POST /api/public/:slug/book
+#
+# Runs inside a MySQL transaction with SELECT … FOR UPDATE on
+# the booking_links + availability rows.  Concurrent requests
+# for the same slot block until the lock is released, then
+# fail with 409 if the slot was taken.
+#
+# Three layers of double-booking prevention:
+#   1. SELECT … FOR UPDATE (serialises concurrent attempts)
+#   2. Application conflict check within the locked transaction
+#   3. BEFORE INSERT trigger trg_prevent_double_booking (DB guard)
+#
+# Success       → 201 { success, message, data: booking }
+# Validation    → 422 VALIDATION_ERROR
+# Invalid slug  → 404 NOT_FOUND
+# Wrong date    → 422 VALIDATION_ERROR
+# Out of window → 422 OUT_OF_WINDOW
+# Conflict      → 409 BOOKING_CONFLICT
+# ─────────────────────────────────────────────────────────────
+
+### Book — minimal (no notes)
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Carol White",
+  "guestEmail": "carol@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "09:00",
+  "endTime":    "09:30"
+}
+
+### Expected 201 response:
+# {
+#   "success": true,
+#   "message": "Booking confirmed",
+#   "data": {
+#     "id":         1,
+#     "guestName":  "Carol White",
+#     "guestEmail": "carol@example.com",
+#     "guestNotes": null,
+#     "date":       "2026-03-10",
+#     "startTime":  "09:00:00",
+#     "endTime":    "09:30:00",
+#     "status":     "confirmed",
+#     "host":       { "name": "Alice Smith" },
+#     "slot":       { "title": "Morning Consultations" },
+#     "createdAt":  "2026-02-21T12:30:00.000Z"
+#   }
+# }
+
+
+### Book — with optional notes
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "David Brown",
+  "guestEmail": "david@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "09:30",
+  "endTime":    "10:00",
+  "guestNotes": "Please send the agenda 30 minutes before the call."
+}
+
+### Expected 201 response (notes included):
+# {
+#   "success": true,
+#   "message": "Booking confirmed",
+#   "data": {
+#     "id":         2,
+#     "guestNotes": "Please send the agenda 30 minutes before the call.",
+#     ...
+#   }
+# }
+
+
+### Book — CONFLICT (09:00–09:30 already booked — run after first request above)
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Eve Davis",
+  "guestEmail": "eve@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "09:00",
+  "endTime":    "09:30"
+}
+
+### Expected 409 response:
+# {
+#   "success": false,
+#   "code":    "BOOKING_CONFLICT",
+#   "message": "This slot conflicts with an existing booking (09:00–09:30)"
+# }
+
+
+### Book — PARTIAL overlap also rejected (08:45–09:15 overlaps 09:00–09:30)
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Frank Lee",
+  "guestEmail": "frank@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "08:45",
+  "endTime":    "09:15"
+}
+
+### Expected 409 response (partial overlap is still a conflict):
+# {
+#   "success": false,
+#   "code":    "BOOKING_CONFLICT",
+#   "message": "This slot conflicts with an existing booking (09:00–09:30)"
+# }
+
+
+### Book — out of availability window → 422 OUT_OF_WINDOW
+### (window is 09:00–12:00; requesting 08:00–08:30)
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Grace Hall",
+  "guestEmail": "grace@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "08:00",
+  "endTime":    "08:30"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "OUT_OF_WINDOW",
+#   "message": "Requested time 08:00–08:30 is outside the available window (09:00–12:00)"
+# }
+
+
+### Book — wrong date → 422 VALIDATION_ERROR
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Henry King",
+  "guestEmail": "henry@example.com",
+  "date":       "2026-03-15",
+  "startTime":  "09:00",
+  "endTime":    "09:30"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "message": "No availability on 2026-03-15 — this link is for 2026-03-10"
+# }
+
+
+### Book — past date → 422 VALIDATION_ERROR
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Ivy Long",
+  "guestEmail": "ivy@example.com",
+  "date":       "2020-01-01",
+  "startTime":  "09:00",
+  "endTime":    "09:30"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "message": "Cannot book a slot in the past"
+# }
+
+
+### Book — endTime before startTime → 422 VALIDATION_ERROR (cross-field)
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Jack Moss",
+  "guestEmail": "jack@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "10:00",
+  "endTime":    "09:00"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": null, "message": "End time must be after start time" }]
+# }
+
+
+### Book — missing required fields → 422 (all errors collected)
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: {{contentType}}
+
+{
+  "guestNotes": "I forgot my name and email"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors": [
+#     { "field": "guestName",  "message": "Your name is required" },
+#     { "field": "guestEmail", "message": "Your email is required" },
+#     { "field": "date",       "message": "Date is required" },
+#     { "field": "startTime",  "message": "Start time is required" },
+#     { "field": "endTime",    "message": "End time is required" }
+#   ]
+# }
+
+
+### Book — unknown slug → 404 NOT_FOUND
+POST {{baseUrl}}/public/00000000-0000-0000-0000-000000000000/book
+Content-Type: {{contentType}}
+
+{
+  "guestName":  "Nobody",
+  "guestEmail": "nobody@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "09:00",
+  "endTime":    "09:30"
+}
+
+### Expected 404 response:
+# {
+#   "success": false,
+#   "code":    "NOT_FOUND",
+#   "message": "Booking link not found or has expired"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# SCENARIO: Complete guest booking flow (end-to-end)
+# ─────────────────────────────────────────────────────────────
+
+### Step 1 — Host creates availability (authenticated, see availability.http)
+### → returns bookingLink.token = "f47ac10b-..."
+
+### Step 2 — Host shares URL: http://localhost:5173/book/f47ac10b-...
+
+### Step 3 — Guest loads the booking page (frontend calls this):
+GET {{baseUrl}}/public/{{slug}}
+# → 200: host name, date (2026-03-10), time window, slot duration
+
+### Step 4 — Guest requests available slots for that date:
+GET {{baseUrl}}/public/{{slug}}/slots?date=2026-03-10
+# → 200, count: 6 (09:00, 09:30, 10:00, 10:30, 11:00, 11:30)
+
+### Step 5 — Guest selects 10:00–10:30 and submits name + email:
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: application/json
+
+{
+  "guestName":  "Carol White",
+  "guestEmail": "carol@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "10:00",
+  "endTime":    "10:30"
+}
+# → 201: booking confirmed, id = 1
+
+### Step 6 — Concurrent guest tries the same slot:
+POST {{baseUrl}}/public/{{slug}}/book
+Content-Type: application/json
+
+{
+  "guestName":  "Dave Brown",
+  "guestEmail": "dave@example.com",
+  "date":       "2026-03-10",
+  "startTime":  "10:00",
+  "endTime":    "10:30"
+}
+# → 409 BOOKING_CONFLICT (serialised by FOR UPDATE lock)
+
+### Step 7 — Available slots now show 10:00 removed:
+GET {{baseUrl}}/public/{{slug}}/slots?date=2026-03-10
+# → 200, count: 5 (10:00–10:30 slot gone)

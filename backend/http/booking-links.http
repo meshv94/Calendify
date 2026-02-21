@@ -1,0 +1,361 @@
+### ============================================================
+### Calendify — Booking Link Management Endpoint Examples
+### Compatible with: VS Code REST Client, JetBrains HTTP Client
+### ============================================================
+### Setup:
+###   1. Login first (see auth.http) and copy the accessToken
+###   2. Replace <paste_access_token_here> below with real token
+###   3. Replace <slot_id> with a real availability slot id
+###      (create one via availability.http first)
+###   4. Run requests in order
+### ============================================================
+
+@baseUrl      = http://localhost:5000/api
+@contentType  = application/json
+@accessToken  = <paste_access_token_here>
+
+### ─────────────────────────────────────────────────────────────────────
+### URL structure
+###
+###   Booking link URL:   http://localhost:5173/book/<token>
+###   Token format:       UUID v4  (e.g. f47ac10b-58cc-4372-a567-0e02b2c3d479)
+###   Token uniqueness:   guaranteed by retry loop + DB UNIQUE constraint
+###   Token reuse:        never — revoked tokens are permanently blacklisted
+### ─────────────────────────────────────────────────────────────────────
+
+
+# ─────────────────────────────────────────────────────────────
+# 1. CREATE BOOKING LINK
+# POST /api/booking-links
+#
+# Creates an additional shareable link for an existing
+# availability slot.  One slot can have many independent
+# links (different titles, expiry dates, audiences).
+#
+# The first link is auto-created by POST /api/availability.
+# This endpoint adds extra links for the same slot.
+#
+# Success    → 201  { success, message, data: link }
+# Bad slot   → 404  NOT_FOUND  (slot absent, inactive, or not owned by you)
+# Validation → 422  VALIDATION_ERROR
+# No token   → 401  TOKEN_MISSING
+# ─────────────────────────────────────────────────────────────
+
+### Create — minimal (no title, no expiry, never expires)
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": 1
+}
+
+### Expected 201 response:
+# {
+#   "success": true,
+#   "message": "Booking link created",
+#   "data": {
+#     "id":             2,
+#     "availabilityId": 1,
+#     "token":          "a3bb189e-8bf9-3888-9912-ace4e6543002",
+#     "url":            "http://localhost:5173/book/a3bb189e-8bf9-3888-9912-ace4e6543002",
+#     "title":          null,
+#     "description":    null,
+#     "expiresAt":      null,
+#     "isActive":       true,
+#     "createdAt":      "2026-02-21T12:10:00.000Z"
+#   }
+# }
+
+
+### Create — full payload with title, description, and expiry
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": 1,
+  "title":          "VIP Clients Only",
+  "description":    "Exclusive booking window for tier-1 accounts",
+  "expiresAt":      "2026-06-30T23:59:59Z"
+}
+
+### Expected 201 response:
+# {
+#   "success": true,
+#   "message": "Booking link created",
+#   "data": {
+#     "id":             3,
+#     "availabilityId": 1,
+#     "token":          "b5c72d1a-9ef3-4a22-b8d1-0f1e2c3d4e5f",
+#     "url":            "http://localhost:5173/book/b5c72d1a-9ef3-4a22-b8d1-0f1e2c3d4e5f",
+#     "title":          "VIP Clients Only",
+#     "description":    "Exclusive booking window for tier-1 accounts",
+#     "expiresAt":      "2026-06-30T23:59:59.000Z",
+#     "isActive":       true,
+#     "createdAt":      "2026-02-21T12:11:00.000Z"
+#   }
+# }
+
+
+### Create — missing availabilityId → 422 VALIDATION_ERROR
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title": "Missing slot reference"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": "availabilityId", "message": "Availability ID is required" }]
+# }
+
+
+### Create — non-integer availabilityId → 422 VALIDATION_ERROR
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": "abc"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": "availabilityId", "message": "Availability ID must be a number" }]
+# }
+
+
+### Create — title too long (> 150 chars) → 422 VALIDATION_ERROR
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": 1,
+  "title": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": "title", "message": "Title must be 150 characters or fewer" }]
+# }
+
+
+### Create — expiresAt in the past → 422 VALIDATION_ERROR
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": 1,
+  "expiresAt":      "2020-01-01T00:00:00Z"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors":  [{ "field": "expiresAt", "message": "Expiry date must be in the future" }]
+# }
+
+
+### Create — slot not owned by you → 404 NOT_FOUND
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": 9999
+}
+
+### Expected 404 response:
+# {
+#   "success": false,
+#   "code":    "NOT_FOUND",
+#   "message": "Availability slot not found or access denied"
+# }
+
+
+### Create — no Bearer token → 401 TOKEN_MISSING
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+
+{
+  "availabilityId": 1
+}
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "TOKEN_MISSING",
+#   "message": "Authentication required — provide a Bearer token"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 2. LIST MY BOOKING LINKS
+# GET /api/booking-links
+#
+# Returns all active booking links for the authenticated host.
+# Links whose parent availability slot is soft-deleted are excluded.
+# ─────────────────────────────────────────────────────────────
+
+### List — authenticated host's links
+GET {{baseUrl}}/booking-links
+Authorization: Bearer {{accessToken}}
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "count":   3,
+#   "data": [
+#     {
+#       "id":             3,
+#       "availabilityId": 1,
+#       "token":          "b5c72d1a-9ef3-4a22-b8d1-0f1e2c3d4e5f",
+#       "url":            "http://localhost:5173/book/b5c72d1a-9ef3-4a22-b8d1-0f1e2c3d4e5f",
+#       "title":          "VIP Clients Only",
+#       "description":    "Exclusive booking window for tier-1 accounts",
+#       "expiresAt":      "2026-06-30T23:59:59.000Z",
+#       "isActive":       true,
+#       "createdAt":      "2026-02-21T12:11:00.000Z"
+#     },
+#     {
+#       "id":             2,
+#       "availabilityId": 1,
+#       "token":          "a3bb189e-8bf9-3888-9912-ace4e6543002",
+#       "url":            "http://localhost:5173/book/a3bb189e-8bf9-3888-9912-ace4e6543002",
+#       "title":          null,
+#       "description":    null,
+#       "expiresAt":      null,
+#       "isActive":       true,
+#       "createdAt":      "2026-02-21T12:10:00.000Z"
+#     },
+#     {
+#       "id":             1,
+#       "availabilityId": 1,
+#       "token":          "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#       "url":            "http://localhost:5173/book/f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#       "title":          null,
+#       "description":    null,
+#       "expiresAt":      null,
+#       "isActive":       true,
+#       "createdAt":      "2026-02-21T12:00:00.000Z"
+#     }
+#   ]
+# }
+
+
+### List — no token → 401 TOKEN_MISSING
+GET {{baseUrl}}/booking-links
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "TOKEN_MISSING",
+#   "message": "Authentication required — provide a Bearer token"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 3. REVOKE BOOKING LINK
+# DELETE /api/booking-links/:id
+#
+# Soft-delete: sets is_active = 0.
+# Guests visiting the now-revoked URL will get a 404 on the
+# booking page (BookingLink.findActiveByToken returns null).
+# Existing confirmed bookings are unaffected.
+# ─────────────────────────────────────────────────────────────
+
+### Revoke — valid owned link (id = 2)
+DELETE {{baseUrl}}/booking-links/2
+Authorization: Bearer {{accessToken}}
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "message": "Booking link revoked",
+#   "data":    { "id": 2 }
+# }
+
+
+### Revoke — link not owned by user or already revoked → 404
+DELETE {{baseUrl}}/booking-links/9999
+Authorization: Bearer {{accessToken}}
+
+### Expected 404 response:
+# {
+#   "success": false,
+#   "code":    "NOT_FOUND",
+#   "message": "Booking link not found or access denied"
+# }
+
+
+### Revoke — invalid id format → 400 BAD_REQUEST
+DELETE {{baseUrl}}/booking-links/abc
+Authorization: Bearer {{accessToken}}
+
+### Expected 400 response:
+# {
+#   "success": false,
+#   "code":    "BAD_REQUEST",
+#   "message": "Invalid booking link id"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# SCENARIO: Multi-link workflow
+#
+# One slot, multiple independent links for different audiences.
+# ─────────────────────────────────────────────────────────────
+
+### Step 1 — Create the availability slot (see availability.http)
+### → slot id = 1, auto-created link id = 1
+
+### Step 2 — Create a second link for internal team use
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": 1,
+  "title":          "Internal Team",
+  "description":    "For engineering department only"
+}
+# → 201, link id = 2
+
+### Step 3 — Create a third link with an expiry for a limited-time campaign
+POST {{baseUrl}}/booking-links
+Content-Type: {{contentType}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "availabilityId": 1,
+  "title":          "Spring Campaign",
+  "expiresAt":      "2026-03-31T23:59:59Z"
+}
+# → 201, link id = 3
+
+### Step 4 — List all 3 links
+GET {{baseUrl}}/booking-links
+Authorization: Bearer {{accessToken}}
+# → 200, count: 3
+
+### Step 5 — Revoke the campaign link after it closes
+DELETE {{baseUrl}}/booking-links/3
+Authorization: Bearer {{accessToken}}
+# → 200 (guests visiting /book/<token-3> will now get 404 on booking page)
+
+### Step 6 — List again — only 2 links remain
+GET {{baseUrl}}/booking-links
+Authorization: Bearer {{accessToken}}
+# → 200, count: 2

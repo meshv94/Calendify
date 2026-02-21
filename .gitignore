@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+PROJECTINFO.TXT
+docker-compose.yml
+docker-compose.prod.yml

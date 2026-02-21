@@ -1,0 +1,378 @@
+### ============================================================
+### Calendify — Auth Endpoint Examples
+### Compatible with: VS Code REST Client, JetBrains HTTP Client
+### ============================================================
+### Usage:
+###   1. Copy backend/.env.example → backend/.env and fill values
+###   2. npm run dev   (starts on port 5000)
+###   3. Run each request in order — copy tokens from responses
+### ============================================================
+
+@baseUrl     = http://localhost:5000/api
+@contentType = application/json
+
+
+# ─────────────────────────────────────────────────────────────
+# 1. REGISTER
+# POST /api/auth/register
+#
+# Success  → 201  { success, message, user, accessToken,
+#                   refreshToken, expiresAt }
+# Conflict → 409  { success, code: CONFLICT, message }
+# Invalid  → 422  { success, code: VALIDATION_ERROR, errors[] }
+# ─────────────────────────────────────────────────────────────
+
+### Register — valid payload
+POST {{baseUrl}}/auth/register
+Content-Type: {{contentType}}
+
+{
+  "name":     "Alice Johnson",
+  "email":    "alice@example.com",
+  "password": "SecurePass1!"
+}
+
+### Expected 201 response:
+# {
+#   "success":      true,
+#   "message":      "Account created successfully",
+#   "user": {
+#     "id":    1,
+#     "name":  "Alice Johnson",
+#     "email": "alice@example.com"
+#   },
+#   "accessToken":  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+#   "refreshToken": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+#   "expiresAt":    "2026-02-21T12:15:00.000Z"
+# }
+
+
+### Register — duplicate email → 409 CONFLICT
+POST {{baseUrl}}/auth/register
+Content-Type: {{contentType}}
+
+{
+  "name":     "Alice Again",
+  "email":    "alice@example.com",
+  "password": "SecurePass1!"
+}
+
+### Expected 409 response:
+# {
+#   "success": false,
+#   "code":    "CONFLICT",
+#   "message": "An account with this email already exists"
+# }
+
+
+### Register — weak password → 422 VALIDATION_ERROR
+POST {{baseUrl}}/auth/register
+Content-Type: {{contentType}}
+
+{
+  "name":     "Bob Smith",
+  "email":    "bob@example.com",
+  "password": "password"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors": [
+#     {
+#       "field":   "password",
+#       "message": "Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character"
+#     }
+#   ]
+# }
+
+
+### Register — missing fields → 422 VALIDATION_ERROR
+POST {{baseUrl}}/auth/register
+Content-Type: {{contentType}}
+
+{
+  "email": "missing@example.com"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors": [
+#     { "field": "name",     "message": "Name is required" },
+#     { "field": "password", "message": "Password is required" }
+#   ]
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 2. LOGIN
+# POST /api/auth/login
+#
+# Success  → 200  { success, message, user, accessToken,
+#                   refreshToken, expiresAt }
+# Wrong creds → 401 { success, code: UNAUTHORIZED, message }
+# Rate limit  → 429 { success, code: RATE_LIMIT_EXCEEDED }
+# ─────────────────────────────────────────────────────────────
+
+### Login — valid credentials
+POST {{baseUrl}}/auth/login
+Content-Type: {{contentType}}
+
+{
+  "email":    "alice@example.com",
+  "password": "SecurePass1!"
+}
+
+### Expected 200 response:
+# {
+#   "success":      true,
+#   "message":      "Login successful",
+#   "user": {
+#     "id":    1,
+#     "name":  "Alice Johnson",
+#     "email": "alice@example.com"
+#   },
+#   "accessToken":  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+#   "refreshToken": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+#   "expiresAt":    "2026-02-21T12:15:00.000Z"
+# }
+
+
+### Login — wrong password → 401 UNAUTHORIZED
+POST {{baseUrl}}/auth/login
+Content-Type: {{contentType}}
+
+{
+  "email":    "alice@example.com",
+  "password": "WrongPass1!"
+}
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "UNAUTHORIZED",
+#   "message": "Invalid email or password"
+# }
+
+
+### Login — email not found → 401 (same message, timing-safe)
+POST {{baseUrl}}/auth/login
+Content-Type: {{contentType}}
+
+{
+  "email":    "nobody@example.com",
+  "password": "AnyPass1!"
+}
+
+### Expected 401 response (identical to wrong password — no user enumeration):
+# {
+#   "success": false,
+#   "code":    "UNAUTHORIZED",
+#   "message": "Invalid email or password"
+# }
+
+
+### Login — invalid email format → 422 VALIDATION_ERROR
+POST {{baseUrl}}/auth/login
+Content-Type: {{contentType}}
+
+{
+  "email":    "not-an-email",
+  "password": "anything"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors": [
+#     { "field": "email", "message": "Please provide a valid email address" }
+#   ]
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 3. GET PROFILE  (protected)
+# GET /api/auth/me
+#
+# Requires:  Authorization: Bearer <accessToken>
+#
+# Success       → 200  { success, user }
+# No token      → 401  { code: TOKEN_MISSING }
+# Expired token → 401  { code: TOKEN_EXPIRED }
+# Bad token     → 401  { code: TOKEN_INVALID }
+# ─────────────────────────────────────────────────────────────
+
+### GET /me — replace <paste_access_token_here> with real token from login
+GET {{baseUrl}}/auth/me
+Authorization: Bearer <paste_access_token_here>
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "user": {
+#     "id":         1,
+#     "name":       "Alice Johnson",
+#     "email":      "alice@example.com",
+#     "created_at": "2026-02-21T12:00:00.000Z"
+#   }
+# }
+
+
+### GET /me — no token → 401 TOKEN_MISSING
+GET {{baseUrl}}/auth/me
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "TOKEN_MISSING",
+#   "message": "Authentication required — provide a Bearer token"
+# }
+
+
+### GET /me — expired token → 401 TOKEN_EXPIRED
+GET {{baseUrl}}/auth/me
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOjEsImV4cCI6MTYwMDAwMDAwMH0.expired_signature
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "TOKEN_EXPIRED",
+#   "message": "Your session has expired — please refresh your token"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 4. REFRESH TOKEN
+# POST /api/auth/refresh
+#
+# Rotate the refresh token and issue a new access token.
+# The OLD refresh token is invalidated — use the new one next time.
+#
+# Success       → 200  { accessToken, refreshToken, expiresAt }
+# Invalid/used  → 401  { code: UNAUTHORIZED }
+# Wrong format  → 422  { code: VALIDATION_ERROR }
+# ─────────────────────────────────────────────────────────────
+
+### Refresh — replace with real refresh token from login/register
+POST {{baseUrl}}/auth/refresh
+Content-Type: {{contentType}}
+
+{
+  "refreshToken": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+}
+
+### Expected 200 response:
+# {
+#   "success":      true,
+#   "message":      "Token refreshed",
+#   "accessToken":  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+#   "refreshToken": "b2c3d4e5-f6a7-8901-bcde-f12345678901",  ← NEW token
+#   "expiresAt":    "2026-02-21T12:30:00.000Z"
+# }
+# NOTE: The old refreshToken "a1b2c3d4-..." is now invalid.
+
+
+### Refresh — already-used token → 401
+POST {{baseUrl}}/auth/refresh
+Content-Type: {{contentType}}
+
+{
+  "refreshToken": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+}
+
+### Expected 401 response:
+# {
+#   "success": false,
+#   "code":    "UNAUTHORIZED",
+#   "message": "Invalid or expired refresh token"
+# }
+
+
+### Refresh — malformed UUID → 422
+POST {{baseUrl}}/auth/refresh
+Content-Type: {{contentType}}
+
+{
+  "refreshToken": "not-a-uuid"
+}
+
+### Expected 422 response:
+# {
+#   "success": false,
+#   "code":    "VALIDATION_ERROR",
+#   "errors": [{ "field": "refreshToken", "message": "Invalid refresh token format" }]
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 5. LOGOUT
+# POST /api/auth/logout
+#
+# Revokes the refresh token.  Access token expires naturally (15 min).
+# allDevices: true revokes ALL sessions for the user.
+#
+# Success → 200  { success, message }
+# ─────────────────────────────────────────────────────────────
+
+### Logout — current device only
+POST {{baseUrl}}/auth/logout
+Content-Type: {{contentType}}
+
+{
+  "refreshToken": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+  "allDevices":   false
+}
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "message": "Logged out successfully"
+# }
+
+
+### Logout — all devices (pass access token so service knows userId)
+POST {{baseUrl}}/auth/logout
+Content-Type: {{contentType}}
+Authorization: Bearer <paste_access_token_here>
+
+{
+  "refreshToken": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+  "allDevices":   true
+}
+
+### Expected 200 response:
+# {
+#   "success": true,
+#   "message": "Logged out from all devices"
+# }
+
+
+# ─────────────────────────────────────────────────────────────
+# 6. RATE LIMIT DEMO
+# After 10 failed login attempts within 15 minutes → 429
+# ─────────────────────────────────────────────────────────────
+
+### Trigger rate limit (run 11+ times quickly)
+POST {{baseUrl}}/auth/login
+Content-Type: {{contentType}}
+
+{
+  "email":    "alice@example.com",
+  "password": "WrongPass1!"
+}
+
+### Expected 429 response after limit is hit:
+# HTTP/1.1 429 Too Many Requests
+# RateLimit-Limit: 10
+# RateLimit-Remaining: 0
+# RateLimit-Reset: 1708516800
+#
+# {
+#   "success": false,
+#   "code":    "RATE_LIMIT_EXCEEDED",
+#   "message": "Too many attempts from this IP — please try again in 15 minutes"
+# }
